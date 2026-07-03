@@ -19,6 +19,7 @@ class _AnyType(str):
 ANY = _AnyType("*")
 
 _URL_DEFAULT = "http://127.0.0.1:11434"
+_URL_TIP = "Ollama server base URL, e.g. http://127.0.0.1:11434."
 _MODEL_TIP = "Exact model name to unload (e.g. gemma4:26b). Empty = unload every loaded model."
 _WAIT_TIP = "Block until the model leaves Ollama memory (VRAM actually freed) before continuing."
 _TIMEOUT_TIP = "Max seconds to wait for the unload and the resident-memory poll."
@@ -33,7 +34,7 @@ class OllamaUnloadV1:
     def INPUT_TYPES(cls):
         return {
             "required": {
-                "url": ("STRING", {"default": _URL_DEFAULT}),
+                "url": ("STRING", {"default": _URL_DEFAULT, "tooltip": _URL_TIP}),
                 "model": ("STRING", {"default": "", "tooltip": _MODEL_TIP}),
                 "wait": ("BOOLEAN", {"default": True, "tooltip": _WAIT_TIP}),
                 "timeout": ("INT", {"default": 60, "min": 1, "max": 600, "tooltip": _TIMEOUT_TIP}),
@@ -76,7 +77,7 @@ try:
                 category="Ollama",
                 description="Unload one or all Ollama models to free VRAM. Wire a prompt through passthrough to force it to run before image sampling.",
                 inputs=[
-                    io.String.Input("url", default=_URL_DEFAULT),
+                    io.String.Input("url", default=_URL_DEFAULT, tooltip=_URL_TIP),
                     io.String.Input("model", default="", tooltip=_MODEL_TIP),
                     io.Boolean.Input("wait", default=True, tooltip=_WAIT_TIP),
                     io.Int.Input("timeout", default=60, min=1, max=600, tooltip=_TIMEOUT_TIP),

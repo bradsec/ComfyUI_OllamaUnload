@@ -68,7 +68,7 @@ cd ComfyUI_OllamaUnload
 python -m unittest test_ollama_unload -v
 ```
 
-Expect 5 passing tests (specific unload, unload-all, nothing-loaded, unreachable-raises, URL normalization).
+Expect 7 passing tests (specific unload, unload-all, nothing-loaded, unreachable-raises, URL normalization, not-loaded skip, still-resident warning).
 
 ### 2. Live unload test (real Ollama, no ComfyUI)
 
