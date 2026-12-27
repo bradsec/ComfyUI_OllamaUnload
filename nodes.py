@@ -1,12 +1,6 @@
-"""OllamaUnload node: V1 (legacy dict API) and V3 (comfy_api schema) wrappers.
+"""OllamaUnload V1 and V3 adapters for ollama_unload_core.unload_ollama."""
 
-Both wrappers are thin adapters over ollama_unload_core.unload_ollama. On the
-0.25.0 loader (nodes.py if/elif at ~2243), a module exporting NODE_CLASS_MAPPINGS
-is loaded via the V1 path and comfy_entrypoint is not called, so there is no
-double registration. The V3 class is provided import-guarded for builds whose
-loader prefers comfy_entrypoint.
-"""
-
+import importlib
 from .ollama_unload_core import unload_ollama
 
 
@@ -21,8 +15,8 @@ ANY = _AnyType("*")
 _URL_DEFAULT = "http://127.0.0.1:11434"
 _URL_TIP = "Ollama server base URL, e.g. http://127.0.0.1:11434."
 _MODEL_TIP = "Exact model name to unload (e.g. gemma4:26b). Empty = unload every loaded model."
-_WAIT_TIP = "Block until the model leaves Ollama memory (VRAM actually freed) before continuing."
-_TIMEOUT_TIP = "Max seconds to wait for the unload and the resident-memory poll."
+_WAIT_TIP = "Poll /api/ps for removal. A timeout adds a warning to status."
+_TIMEOUT_TIP = "Polling window in seconds. Each unload request has a separate timeout capped at 30 seconds."
 _VRAM_TIP = "Also unload ComfyUI's own models and empty the CUDA cache."
 _PASS_TIP = "Wire your final prompt/conditioning through here so this node runs BEFORE the sampler."
 _STATUS_TIP = "Human-readable result of the unload."
@@ -66,12 +60,23 @@ NODE_DISPLAY_NAME_MAPPINGS = {"OllamaUnload": "Ollama Unload (free VRAM)"}
 
 # ---- V3 node (import-guarded) ----
 try:
-    from comfy_api.v0_0_2 import io, ComfyExtension
+    _api = importlib.import_module("comfy_api.v0_0_2")
+except ModuleNotFoundError as exc:
+    if exc.name not in ("comfy_api", "comfy_api.v0_0_2"):
+        raise
+    _api = None
+
+io = getattr(_api, "io", None)
+if (hasattr(_api, "ComfyExtension")
+        and all(hasattr(io, name) for name in ("ComfyNode", "Schema", "NodeOutput"))
+        and all(hasattr(getattr(io, name, None), "Input") for name in ('String', 'Int', 'Boolean', 'AnyType'))
+        and all(hasattr(getattr(io, name, None), "Output") for name in ('String', 'AnyType'))):
+    ComfyExtension = _api.ComfyExtension
 
     class OllamaUnload(io.ComfyNode):
         @classmethod
         def define_schema(cls) -> io.Schema:
-            return io.Schema(
+            schema = io.Schema(
                 node_id="OllamaUnload",
                 display_name="Ollama Unload (free VRAM)",
                 category="Ollama",
@@ -89,6 +94,9 @@ try:
                     io.String.Output(id="status", display_name="status", tooltip=_STATUS_TIP),
                 ],
             )
+            if hasattr(schema, "search_aliases"):
+                schema.search_aliases = ["release Ollama VRAM"]
+            return schema
 
         @classmethod
         def fingerprint_inputs(cls, **kwargs):
@@ -105,7 +113,3 @@ try:
 
     async def comfy_entrypoint() -> "OllamaUnloadExtension":
         return OllamaUnloadExtension()
-
-except ImportError:
-    # Older ComfyUI without comfy_api: V1 mappings above are the only path.
-    pass

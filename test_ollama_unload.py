@@ -27,12 +27,57 @@ class FakeOllama:
         return {}
 
 
+class TestRegistration(unittest.TestCase):
+    def test_v3_entrypoint_is_exclusive(self):
+        import importlib.util
+        import sys
+        from unittest.mock import Mock, patch
+
+        api = Mock(ComfyExtension=object)
+        api.io.ComfyNode = object
+        spec = importlib.util.spec_from_file_location("test_pack", "__init__.py")
+        pack = importlib.util.module_from_spec(spec)
+        with patch.dict(sys.modules, {"test_pack": pack, "comfy_api.v0_0_2": api}):
+            spec.loader.exec_module(pack)
+            self.assertTrue(callable(pack.comfy_entrypoint))
+            self.assertFalse(hasattr(pack, "NODE_CLASS_MAPPINGS"))
+
+
 class TestUnloadCore(unittest.TestCase):
     def setUp(self):
         self._orig = core._http_json
 
     def tearDown(self):
         core._http_json = self._orig
+
+    def test_failed_poll_does_not_confirm_unload(self):
+        fake = FakeOllama(["model"])
+
+        def request(url, *args, **kwargs):
+            if fake.unload_calls:
+                raise OSError("connection lost")
+            return fake(url, *args, **kwargs)
+
+        core._http_json = request
+        status = core.unload_ollama("http://localhost", timeout=1, free_comfy_vram=False)
+        self.assertRegex(status, "WARNING: could not confirm.*connection lost")
+
+    def test_brief_poll_failure_recovers(self):
+        fake = FakeOllama(["model"])
+        failures = [OSError("connection lost")]
+
+        def request(url, *args, **kwargs):
+            if fake.unload_calls and failures:
+                raise failures.pop()
+            return fake(url, *args, **kwargs)
+
+        core._http_json = request
+        self.assertNotIn("WARNING", core.unload_ollama("http://localhost", timeout=5, free_comfy_vram=False))
+
+    def test_invalid_model_list(self):
+        core._http_json = lambda *args, **kwargs: {"models": [None]}
+        with self.assertRaisesRegex(RuntimeError, "models"):
+            core.unload_ollama("http://localhost", free_comfy_vram=False)
 
     def test_unload_specific_model(self):
         fake = FakeOllama(["gemma4:26b", "nomic-embed"])

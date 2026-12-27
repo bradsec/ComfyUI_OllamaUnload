@@ -31,8 +31,8 @@ It uses Ollama's documented graceful unload (`POST /api/generate` with `keep_ali
 | `passthrough` | any (optional) | - | Wire your final prompt/conditioning through here so the node runs BEFORE the sampler. See Usage. |
 | `url` | STRING | `http://127.0.0.1:11434` | Ollama base URL. |
 | `model` | STRING | `` (empty) | Exact model to unload, e.g. `gemma4:26b`. Empty unloads every loaded model. A named model that is not currently loaded is skipped (it is never loaded just to unload it). |
-| `wait` | BOOLEAN | `true` | Block until the model leaves Ollama memory (VRAM actually freed) before continuing. |
-| `timeout` | INT | `60` | Max seconds to wait for the unload and the resident-memory poll. |
+| `wait` | BOOLEAN | `true` | Poll `/api/ps` until the target models disappear or the polling window expires. |
+| `timeout` | INT | `60` | Polling window in seconds (1 to 600). Each unload request has a separate timeout capped at 30 seconds. |
 | `free_comfy_vram` | BOOLEAN | `true` | Also unload ComfyUI's own models and empty the CUDA cache. |
 
 ## Outputs
@@ -51,7 +51,7 @@ your final prompt string -> [Ollama Unload].passthrough in
 [Ollama Unload].passthrough out -> CLIP Text Encode -> KSampler
 ```
 
-Now the sampler depends on the unload node, so ComfyUI must finish the unload (and free VRAM) before loading the image model. Leave `model` empty to free everything.
+The sampler waits for this node to finish. Independent model loaders may run earlier. Leave `model` empty to request unloading all resident Ollama models.
 
 Recommended companion settings:
 - Ollama Connectivity node (from [stavsap/comfyui-ollama](https://github.com/stavsap/comfyui-ollama)) `keep_alive`: 5 minutes or more, so all LLM stages stay fast and the model stays resident between them.
@@ -68,7 +68,7 @@ cd ComfyUI_OllamaUnload
 python -m unittest test_ollama_unload -v
 ```
 
-Expect 7 passing tests (specific unload, unload-all, nothing-loaded, unreachable-raises, URL normalization, not-loaded skip, still-resident warning).
+Tests use a fake Ollama service and cover unload requests, skipped models, timeouts, malformed responses and failed status polls.
 
 ### 2. Live unload test (real Ollama, no ComfyUI)
 
@@ -83,13 +83,13 @@ ollama run gemma4:26b "hi" --keepalive 5m
 python -c "import ollama_unload_core as c; print(c.unload_ollama('http://127.0.0.1:11434', model='', wait=True, timeout=60, free_comfy_vram=False))"
 ```
 
-In terminal 1 the model row disappears and free VRAM jumps the moment the command returns. Because `wait=True`, the call returns only after the model has actually left memory.
+Check `ollama ps` and the returned status. A model still listed at timeout produces a warning and the workflow continues. If the status checks keep failing until the timeout, the status says the unload could not be confirmed. An unreachable server or invalid model list at the start raises an error. The node does not measure free VRAM.
 
 ### 3. In ComfyUI
 
-1. Restart ComfyUI so the node loads. Confirm it appears once under **Add Node > ollama** and there is no import error in `user/comfyui.log`.
+1. Restart ComfyUI so the node loads. Confirm it appears once under **Add Node > Ollama** and there is no import error in `user/comfyui.log`.
 2. Wire it inline as in Usage above.
-3. Run the workflow with the terminal 1 watch command open. `ollama ps` must go empty before sampling starts, and the node's `status` output should read the unload result.
+3. Run the workflow with the terminal 1 watch command open. Compare `ollama ps` with the node's `status` output.
 
 ## Installation
 
@@ -106,11 +106,11 @@ cd ComfyUI/custom_nodes
 git clone https://github.com/bradsec/ComfyUI_OllamaUnload
 ```
 
-No extra dependencies (Python stdlib only).
+Restart ComfyUI. No extra dependencies are required.
 
 ## Compatibility
 
-Dual API: exports the legacy V1 `NODE_CLASS_MAPPINGS` and a V3 `comfy_entrypoint` (`comfy_api`). Verified on ComfyUI 0.25.0. On builds whose loader reads `NODE_CLASS_MAPPINGS` first, the V1 path is used and `comfy_entrypoint` is skipped, so the node is never registered twice.
+Tested on ComfyUI 0.50.0 with frontend 1.62.3 and Python 3.12. The package registers through the V3 API (`comfy_entrypoint`) when `comfy_api.v0_0_2` provides the features it needs, and falls back to V1 `NODE_CLASS_MAPPINGS` on older builds. It never registers both.
 
 ---
 

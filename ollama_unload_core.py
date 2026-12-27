@@ -32,11 +32,16 @@ def _http_json(url, payload=None, method=None, timeout=10):
 def _loaded_models(base, timeout=10):
     """Return the names of models currently resident per /api/ps."""
     ps = _http_json(base + "/api/ps", timeout=timeout)
+    if not isinstance(ps, dict) or not isinstance(ps.get("models"), list):
+        raise RuntimeError("OllamaUnload: expected a models list from /api/ps")
     names = []
-    for m in ps.get("models", []):
+    for m in ps["models"]:
+        if not isinstance(m, dict):
+            raise RuntimeError("OllamaUnload: expected objects in /api/ps models")
         name = m.get("name") or m.get("model")
-        if name:
-            names.append(name)
+        if not isinstance(name, str) or not name.strip():
+            raise RuntimeError("OllamaUnload: expected names in /api/ps models")
+        names.append(name)
     return names
 
 
@@ -90,15 +95,19 @@ def unload_ollama(url, model="", wait=True, timeout=60, free_comfy_vram=True):
         watch = set(targets)
         deadline = time.time() + timeout
         still = watch
+        poll_error = None
         while time.time() < deadline:
             try:
                 still = set(_loaded_models(base, poll_timeout)) & watch
-            except (urllib.error.URLError, OSError, ValueError):
-                still = set()
+                poll_error = None
+            except (urllib.error.URLError, OSError, ValueError, RuntimeError) as e:
+                poll_error = e
             if not still:
                 break
             time.sleep(0.25)
-        if still:
+        if poll_error:
+            msgs.append(f"WARNING: could not confirm unload after {timeout}s: {poll_error}")
+        elif still:
             msgs.append(f"WARNING: still resident after {timeout}s: {sorted(still)}")
 
     if free_comfy_vram:
